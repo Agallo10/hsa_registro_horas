@@ -64,14 +64,24 @@ export function PersonasView() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const cargar = useCallback(async () => {
-    setPersonas(await personasApi.list());
+    setLoading(true);
+    setLoadError(null);
+    try {
+      setPersonas(await personasApi.list());
+    } catch (err) {
+      setLoadError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    cargar().catch(() => undefined);
+    void cargar();
   }, [cargar]);
 
   const activas = useMemo(
@@ -122,8 +132,12 @@ export function PersonasView() {
   };
 
   const toggleActivo = async (p: Persona) => {
-    await personasApi.update(p.id, { activo: !p.activo });
-    await cargar();
+    try {
+      await personasApi.update(p.id, { activo: !p.activo });
+      await cargar();
+    } catch (err) {
+      setLoadError(getErrorMessage(err));
+    }
   };
 
   return (
@@ -137,6 +151,17 @@ export function PersonasView() {
         </div>
         <Button onClick={abrirNueva}>Nueva persona</Button>
       </Group>
+
+      {loadError && (
+        <Alert color="red" title="No se pudieron cargar las personas">
+          <Group justify="space-between">
+            <Text size="sm">{loadError}</Text>
+            <Button size="xs" variant="light" onClick={() => void cargar()}>
+              Reintentar
+            </Button>
+          </Group>
+        </Alert>
+      )}
 
       <SimpleGrid cols={{ base: 1, xs: 3 }}>
         <StatCard label="Total" value={personas.length} color="hsaGreen.7" />
@@ -215,7 +240,7 @@ export function PersonasView() {
                 </Table.Td>
               </Table.Tr>
             ))}
-            {personas.length === 0 && (
+            {personas.length === 0 && !loading && !loadError && (
               <Table.Tr>
                 <Table.Td colSpan={6}>
                   <Text c="dimmed" ta="center" py="lg">
@@ -241,33 +266,37 @@ export function PersonasView() {
             label="Nombre"
             placeholder="Nombre completo"
             value={form.nombre}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, nombre: e.currentTarget.value }))
-            }
+            onChange={(e) => {
+              const value = e.currentTarget.value;
+              setForm((f) => ({ ...f, nombre: value }));
+            }}
           />
           <TextInput
             label="Documento"
             placeholder="Número de documento"
             value={form.documento}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, documento: e.currentTarget.value }))
-            }
+            onChange={(e) => {
+              const value = e.currentTarget.value;
+              setForm((f) => ({ ...f, documento: value }));
+            }}
           />
           <TextInput
             label="Área (opcional)"
             placeholder="Facturación Urgencias"
             value={form.area}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, area: e.currentTarget.value }))
-            }
+            onChange={(e) => {
+              const value = e.currentTarget.value;
+              setForm((f) => ({ ...f, area: value }));
+            }}
           />
           <TextInput
             label="Correo (opcional)"
             type="email"
             value={form.correo}
-            onChange={(e) =>
-              setForm((f) => ({ ...f, correo: e.currentTarget.value }))
-            }
+            onChange={(e) => {
+              const value = e.currentTarget.value;
+              setForm((f) => ({ ...f, correo: value }));
+            }}
           />
           <Group justify="flex-end" mt="sm">
             <Button variant="default" onClick={() => setOpen(false)}>

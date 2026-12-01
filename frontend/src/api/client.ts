@@ -7,6 +7,7 @@ import { getApiUrl } from '../config';
 
 const ACCESS_KEY = 'hsa_access';
 const REFRESH_KEY = 'hsa_refresh';
+export const USER_STORAGE_KEY = 'hsa_user';
 
 export const tokenStore = {
   getAccess: () => localStorage.getItem(ACCESS_KEY),
@@ -18,6 +19,7 @@ export const tokenStore = {
   clear() {
     localStorage.removeItem(ACCESS_KEY);
     localStorage.removeItem(REFRESH_KEY);
+    localStorage.removeItem(USER_STORAGE_KEY);
   },
 };
 

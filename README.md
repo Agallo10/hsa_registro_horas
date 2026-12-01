@@ -5,14 +5,17 @@ persona (facturador/a) y genere un reporte mensual consolidado, exportable a Exc
 
 ## Stack
 
-- **Backend**: NestJS 12 + TypeORM + PostgreSQL (JWT access + refresh)
+- **Backend**: NestJS 12 + TypeORM + PostgreSQL (JWT access + refresh con rotación,
+  rate limiting y Helmet)
 - **Frontend**: React + Vite + Mantine (`@mantine/core`, `@mantine/dates`, `@mantine/modals`)
-- **Exportación**: `exceljs` (Excel en el cliente)
-- **Despliegue**: Docker + Docker Compose (nginx para el frontend, Node para el backend, PostgreSQL)
+- **Exportación**: `exceljs` (Excel en el cliente, cargado bajo demanda)
+- **Despliegue**: Docker + Docker Compose (nginx para el frontend, Node para el backend,
+  PostgreSQL) con healthchecks
 
 ## Modelo de uso
 
-- Un único usuario inicia sesión: el **supervisor** (`administrador`).
+- Un único usuario inicia sesión: el **supervisor** (`administrador`). Puede cambiar su
+  contraseña desde el header; al hacerlo se revocan las sesiones activas.
 - El supervisor gestiona **personas** (facturadores) y, al seleccionar una, registra sus
   horas en un calendario mensual.
 - Las personas **no inician sesión**; son entidades gestionadas (nombre, documento único,
@@ -25,23 +28,43 @@ persona (facturador/a) y genere un reporte mensual consolidado, exportable a Exc
 
 | Día | Regla | Columnas |
 |---|---|---|
-| Domingo / festivo de Colombia | todo el bloque | Recargos festivos (diurno / nocturno) |
-| Sábado | todo el bloque | Recargos ordinarios (diurno / nocturno) |
-| Lunes a viernes | solo después de las 16:00 | Horas extraordinarias |
-| Lunes a viernes | antes de las 16:00 | Excluido del reporte |
+| Domingo / festivo de Colombia | todo el día | Recargos festivos (diurno / nocturno) |
+| Lunes a sábado | 21:00–07:00 del día siguiente | Recargo ordinario nocturno |
+| Lunes a sábado | 07:00–21:00 | Jornada ordinaria, no se reporta |
+| Horas extra | pendiente de regla | Se dejan en 0 por ahora |
 
-- Nocturno: 21:00–06:00 · Diurno: 06:00–21:00.
-- Los festivos de Colombia se calculan automáticamente (fijos, Emiliani y Semana Santa).
+- Por defecto: jornada diurna 07:00–21:00 y recargo nocturno 21:00–07:00.
+  Es configurable desde **Configuración → Reglas de clasificación** y aplica con
+  vigencia por fecha.
+- Sábado es un día normal, igual que lunes a viernes.
+- Si un bloque cruza la medianoche, cada tramo se clasifica con el día que le
+  corresponde. Ej.: viernes 19:00 → sábado 07:00 = 10 h de recargo ordinario
+  nocturno (3 h del viernes 21–24 + 7 h del sábado 00–07); las 2 h de 19–21 son
+  jornada ordinaria y no se reportan.
+- Los festivos de Colombia se calculan automáticamente (fijos, Emiliani y Semana Santa),
+  pero el admin puede agregar, corregir o desactivar festivos por año.
+
+### Exportación Excel
+
+El botón **Exportar Excel** genera un libro con tres hojas:
+
+- **Reporte**: resumen por persona con días, horas extra (en 0 por ahora), recargos
+  ordinarios nocturnos, recargos festivos diurnos/nocturnos y total.
+- **Detalle**: una fila por persona/día con día, tipo de día, verificación y observaciones.
+- **Festivos**: festivos configurados para el mes.
+
+Incluye logo institucional, firmas, control de totales y fórmulas con resultado cacheado.
 
 ## Estructura
 
 ```
 hsa_registro_horas/
-├── backend/            API NestJS (+ Dockerfile)
+├── backend/            API NestJS (+ Dockerfile, tests unitarios y e2e)
 ├── frontend/           SPA React + Mantine (+ Dockerfile, nginx)
 ├── docker-compose.yml  db + backend + frontend
 ├── specs/001-registro-horas/   Especificación (Spec Kit)
-└── .specify/           Constitución y flujo Spec Kit
+├── .specify/           Constitución y flujo Spec Kit
+└── .github/workflows/  CI (lint, typecheck, tests, build)
 ```
 
 ## Requisitos
@@ -64,9 +87,13 @@ createdb registro_horas
 cd backend
 npm install
 cp .env.example .env      # ajustar DATABASE_*, JWT_* si hace falta
-npm run seed              # crea el supervisor y personas de prueba
+npm run seed              # crea el supervisor y personas de prueba (solo dev)
 npm run start:dev         # http://localhost:3000/api
 ```
+
+En desarrollo el seed crea personas de ejemplo. En producción solo crea el supervisor:
+`SEED_ADMIN_PASSWORD` es obligatorio y no puede ser `admin123`; las personas demo se
+omiten salvo `SEED_DEMO_PERSONAS=true`.
 
 Credencial inicial (cámbiala tras el primer acceso):
 
@@ -113,41 +140,105 @@ npm run migration:run
 npm run migration:revert
 ```
 
-Las migraciones crean las tablas `usuario`, `persona` y `registro_hora`, el enum
-`usuario_rol_enum` y el índice compuesto `(persona_id, fecha)`.
+Las migraciones crean las tablas `usuario`, `persona`, `registro_hora`,
+`configuracion_clasificacion` y `festivo`, el enum `usuario_rol_enum`, el índice
+compuesto `(persona_id, fecha)`, un índice por `fecha` para reportes, la columna
+`refresh_token_hash` para rotar refresh tokens y un trigger de integridad que refuerza
+solapamientos y el máximo de 4 personas por día. También siembran la configuración
+de clasificación por defecto.
+
+> La migración histórica `IntroducePersona` recrea la tabla `registro_hora` (hace
+> `DROP TABLE`) por el cambio de modelo `usuario` → `persona`. No la apliques sobre una
+> base con datos que necesites conservar; en un entorno existente, respaldá antes y
+> planificá la migración de datos.
 
 ## Modelo de datos
 
 - **`usuario`**: cuenta de login del supervisor. id (uuid), nombre, correo (único),
-  password_hash (bcrypt), rol (`administrador`), activo, timestamps.
+  password_hash (bcrypt), refresh_token_hash (SHA-256 del refresh vigente), rol
+  (`administrador`), activo, timestamps.
 - **`persona`**: facturador/a (no inicia sesión). id (uuid), nombre, documento (único),
   correo (opcional), área (opcional), activo, timestamps.
 - **`registro_hora`**: un bloque de horas. id (uuid), persona_id (FK), fecha (date),
-  hora_inicio (time), hora_fin (time), horas_totales (numeric(4,2), calculado), observaciones,
-  timestamps. Un día puede tener varios bloques (turno partido).
+  fecha_fin (date), hora_inicio (time), hora_fin (time), horas_totales
+  (numeric(4,2), calculado), observaciones, timestamps. Un día puede tener varios
+  bloques (turno partido). Si `hora_fin < hora_inicio`, el bloque termina al día
+  siguiente (`fecha_fin = fecha + 1`).
+- **`configuracion_clasificacion`**: versiones de las reglas. `vigente_desde` (date),
+  `hora_inicio_diurno`, `hora_fin_diurno` y `hora_inicio_extra` (legado, sin uso).
+  Los reportes usan la versión vigente para la fecha de cada tramo, así no se
+  reescribe el histórico.
+- **`festivo`**: calendario editable. `fecha` (única), `nombre`, `origen`
+  (`calculado`/`manual`), `activo`. Los calculados se generan por año y el admin
+  puede desactivarlos o agregar manuales.
 
 Reglas de negocio (en el backend):
 
-- `horas_totales = (hora_fin - hora_inicio)` en horas decimales.
-- No se permite `hora_fin <= hora_inicio`.
-- No se permiten bloques solapados el mismo día para la misma persona.
+- `horas_totales = (hora_fin - hora_inicio)` en horas decimales; si el bloque cruza
+  la medianoche se suman las 24 h correspondientes (ej. 19:00–07:00 = 12 h).
+- No se permite `hora_fin == hora_inicio`.
+- Un bloque nocturno se marca en los dos días que ocupa; para el reporte se divide
+  por día calendario (ej. 19:00–24:00 del día inicial y 00:00–07:00 del siguiente).
+- No se permiten bloques solapados para la misma persona, incluso entre días
+  (un bloque nocturno choca con el bloque de la mañana siguiente).
 - Máximo **4 personas distintas** con horas registradas en un mismo día.
+- El guardado de un día completo es transaccional (`PUT /registros/dia`) y usa un lock
+  por fecha; el trigger de base de datos es la última defensa ante escrituras externas.
+- No se pueden registrar ni modificar horas de una persona inactiva; sí se conserva y
+  reporta su histórico.
 
 ## API (prefijo `/api`)
 
-- `POST /auth/login`, `POST /auth/refresh`, `POST /auth/change-password`
+- `GET /health` (público)
+- `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`,
+  `POST /auth/change-password`
 - `GET|POST|PATCH /personas`, `GET /personas/:id`
 - `GET|POST /registros`, `GET|PATCH|DELETE /registros/:id`
+- `PUT /registros/dia` (reemplazo atómico de todos los bloques que tocan un día,
+  incluidos los que vienen del día anterior o terminan al siguiente)
 - `GET /reportes/mensual?year=&month=`, `GET /reportes/detalle?year=&month=`
+- `GET|POST /configuracion/reglas`
+- `GET|POST /configuracion/festivos?year=`, `PATCH|DELETE /configuracion/festivos/:id`
 
-Contrato completo en `specs/001-registro-horas/contracts/api.md`.
+El reporte mensual omite a las personas sin horas reportables (recargos) en el mes;
+si una persona inactiva tiene recargos históricos, aparece. Contrato completo en
+`specs/001-registro-horas/contracts/api.md`.
+
+## Configuración (admin)
+
+Desde **Configuración** el supervisor puede:
+
+- Crear una nueva vigencia de la jornada diurna (por defecto 07:00–21:00). El
+  recargo nocturno de lunes a sábado es el complemento (21:00–07:00). Los reportes
+  usan la versión activa para la fecha de cada bloque.
+- Gestionar el calendario de festivos por año: agregar manuales, corregir nombres,
+  desactivar calculados y reactivarlos.
+
+Los cambios no son monetarios: solo afectan la clasificación de horas del reporte.
 
 ## Verificación
 
 ```bash
 cd backend  && npm run lint && npm run typecheck && npm test && npm run build
-cd frontend && npm run lint && npm run typecheck && npm run build
+cd frontend && npm run lint && npm run typecheck && npm test && npm run build
 ```
+
+### Tests e2e del backend
+
+Necesitan una base PostgreSQL de pruebas (no usan tu base de desarrollo). En local:
+
+```bash
+createdb registro_horas_e2e
+
+cd backend
+DATABASE_USER="$(whoami)" DATABASE_NAME=registro_horas_e2e npm run test:e2e
+```
+
+El setup usa `DB_SYNCHRONIZE=true` y limpia las tablas antes de cada test. La CI levanta
+un servicio PostgreSQL y ejecuta esta misma suite.
+
+En producción, `NODE_ENV=production` exige secretos JWT de al menos 32 caracteres
+(distintos de los de ejemplo) y `DB_SYNCHRONIZE=false`; si no, el backend no arranca.
 
 ## Build de producción
 
@@ -177,6 +268,9 @@ cp .env.example .env
 | `API_URL` | `/api` | URL que consume la SPA. `/api` usa el proxy de nginx |
 | `POSTGRES_*` | `registro` | Credenciales de PostgreSQL |
 | `JWT_*` | — | Secretos y TTL de los tokens |
+| `TRUST_PROXY` | `true` en Compose | Usa `X-Forwarded-For` para el rate limit |
+| `THROTTLE_TTL` / `THROTTLE_LIMIT` | `60000` / `100` | Rate limit global por IP |
+| `SEED_*` | — | Credenciales del supervisor inicial (solo al ejecutar el seed) |
 
 ### 2. Levantar
 
@@ -186,6 +280,8 @@ docker compose up -d --build
 
 - Frontend: `http://localhost:${FRONTEND_PORT}` (por defecto `http://localhost:81`).
 - El backend **no** se publica al host; nginx lo alcanza por `http://backend:${BACKEND_PORT}`.
+- El backend expone `GET /api/health` y Docker lo usa como healthcheck; el frontend
+  espera a que el backend esté sano antes de arrancar.
 
 ### 3. Base de datos y usuario inicial
 
@@ -225,9 +321,31 @@ docker compose down                # detener (conserva el volumen de datos)
 docker compose down -v             # detener y borrar la base de datos
 ```
 
+## Backups
+
+Los datos viven en el volumen `pgdata`. Backup lógico recomendado:
+
+```bash
+docker compose exec -T db pg_dump -U "${POSTGRES_USER:-registro}" \
+  "${POSTGRES_DB:-registro_horas}" > backup_$(date +%F).sql
+```
+
+Programá este comando (cron del host o un sidecar) y probá la restauración
+periódicamente. El volumen de Docker **no** reemplaza un backup externo.
+
 ## Notas de seguridad
 
-- Las contraseñas se guardan con bcrypt.
+- Las contraseñas se guardan con bcrypt y el refresh token vigente se guarda hasheado
+  (SHA-256). Cada refresh rota el token y el anterior deja de servir.
+- Cambiar la contraseña o cerrar sesión revoca el refresh token; el access token sigue
+  siendo válido hasta su expiración corta (15 min por defecto). Al desplegar la versión
+  con rotación de refresh tokens, las sesiones existentes deberán iniciar sesión de nuevo.
+- Rate limiting global por IP y límite estricto en login (5 intentos/minuto).
+- Helmet en el backend y headers de seguridad en nginx (nosniff, frame deny, referrer,
+  permissions policy).
 - Autorización en el backend (guards); el frontend solo oculta opciones.
+- En producción usá HTTPS: terminá TLS en un reverse proxy delante de nginx. En Compose
+  `TRUST_PROXY` es `true` por defecto porque el backend solo es alcanzable vía nginx; si
+  exponés el backend directamente, ponelo en `false` para evitar spoofing de IP.
 - Cambia los secretos JWT y las contraseñas de seed antes de producción.
 - No subas `.env` al repositorio (está en `.gitignore`).

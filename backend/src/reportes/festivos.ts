@@ -37,44 +37,61 @@ export function easterSunday(year: number): Date {
   return new Date(Date.UTC(year, month - 1, day));
 }
 
-/**
- * Devuelve un Set con los festivos de Colombia (formato `YYYY-MM-DD`) del año dado:
- * festivos de fecha fija, festivos "Emiliani" (trasladados a lunes) y los basados en Semana Santa.
- */
-export function festivosColombia(year: number): Set<string> {
-  const festivos = new Set<string>();
+export interface FestivoCalculado {
+  fecha: string;
+  nombre: string;
+}
 
-  const fijos: Array<[number, number]> = [
-    [1, 1], // Año Nuevo
-    [5, 1], // Día del Trabajo
-    [7, 20], // Independencia
-    [8, 7], // Batalla de Boyacá
-    [12, 8], // Inmaculada Concepción
-    [12, 25], // Navidad
+/**
+ * Devuelve los festivos de Colombia del año con su nombre: fijos, Emiliani
+ * (trasladados a lunes) y los basados en Semana Santa.
+ */
+export function festivosColombiaConNombre(
+  year: number,
+): FestivoCalculado[] {
+  const festivos: FestivoCalculado[] = [];
+  const add = (fecha: Date, nombre: string) => {
+    festivos.push({ fecha: toDateString(fecha), nombre });
+  };
+
+  const fijos: Array<[number, number, string]> = [
+    [1, 1, 'Año Nuevo'],
+    [5, 1, 'Día del Trabajo'],
+    [7, 20, 'Independencia'],
+    [8, 7, 'Batalla de Boyacá'],
+    [12, 8, 'Inmaculada Concepción'],
+    [12, 25, 'Navidad'],
   ];
-  for (const [m, d] of fijos) {
-    festivos.add(toDateString(new Date(Date.UTC(year, m - 1, d))));
+  for (const [month, day, nombre] of fijos) {
+    add(new Date(Date.UTC(year, month - 1, day)), nombre);
   }
 
-  const emilianis: Array<[number, number]> = [
-    [1, 6], // Reyes Magos
-    [3, 19], // San José
-    [6, 29], // San Pedro y San Pablo
-    [8, 15], // Asunción
-    [10, 12], // Día de la Raza
-    [11, 1], // Todos los Santos
-    [11, 11], // Independencia de Cartagena
+  const emilianis: Array<[number, number, string]> = [
+    [1, 6, 'Reyes Magos'],
+    [3, 19, 'San José'],
+    [6, 29, 'San Pedro y San Pablo'],
+    [8, 15, 'Asunción'],
+    [10, 12, 'Día de la Raza'],
+    [11, 1, 'Todos los Santos'],
+    [11, 11, 'Independencia de Cartagena'],
   ];
-  for (const [m, d] of emilianis) {
-    festivos.add(toDateString(emiliani(new Date(Date.UTC(year, m - 1, d)))));
+  for (const [month, day, nombre] of emilianis) {
+    add(emiliani(new Date(Date.UTC(year, month - 1, day))), nombre);
   }
 
   const easter = easterSunday(year);
-  festivos.add(toDateString(addDays(easter, -3))); // Jueves Santo
-  festivos.add(toDateString(addDays(easter, -2))); // Viernes Santo
-  festivos.add(toDateString(addDays(easter, 43))); // Ascensión del Señor
-  festivos.add(toDateString(addDays(easter, 64))); // Corpus Christi
-  festivos.add(toDateString(addDays(easter, 71))); // Sagrado Corazón
+  add(addDays(easter, -3), 'Jueves Santo');
+  add(addDays(easter, -2), 'Viernes Santo');
+  add(addDays(easter, 43), 'Ascensión del Señor');
+  add(addDays(easter, 64), 'Corpus Christi');
+  add(addDays(easter, 71), 'Sagrado Corazón');
 
   return festivos;
+}
+
+/** Set con las fechas de festivos de Colombia (`YYYY-MM-DD`) del año dado. */
+export function festivosColombia(year: number): Set<string> {
+  return new Set(
+    festivosColombiaConNombre(year).map((festivo) => festivo.fecha),
+  );
 }

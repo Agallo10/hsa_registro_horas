@@ -14,29 +14,26 @@ import { ContextModalProps, modals } from '@mantine/modals';
 import { registrosApi } from '../../api/endpoints';
 import { getErrorMessage } from '../../api/client';
 import type { Registro } from '../../types';
+import {
+  blockInterval,
+  hoursBetween,
+  intervalsOverlap,
+  toMinutes,
+} from './time';
 
 interface LocalBlock {
   id?: string;
+  fecha?: string;
   horaInicio: string;
   horaFin: string;
   observaciones: string;
-}
-
-function toMinutes(time: string): number {
-  const [h, m] = time.split(':').map(Number);
-  return h * 60 + m;
-}
-
-function hoursBetween(inicio: string, fin: string): number {
-  const diff = toMinutes(fin) - toMinutes(inicio);
-  return Math.round((diff / 60) * 100) / 100;
 }
 
 interface RegistroModalProps {
   personaId: string;
   fecha: string;
   registros: Registro[];
-  onChanged: () => void;
+  onChanged: () => void | Promise<void>;
 }
 
 export function RegistroModal({
@@ -49,12 +46,12 @@ export function RegistroModal({
   const [blocks, setBlocks] = useState<LocalBlock[]>(() =>
     registros.map((r) => ({
       id: r.id,
+      fecha: r.fecha,
       horaInicio: r.horaInicio,
       horaFin: r.horaFin,
       observaciones: r.observaciones ?? '',
     })),
   );
-  const [removedIds, setRemovedIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -76,46 +73,70 @@ export function RegistroModal({
   };
 
   const removeBlock = (index: number) => {
-    const block = blocks[index];
-    if (block.id) {
-      setRemovedIds((prev) => [...prev, block.id as string]);
-    }
     setBlocks((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const validate = (): string | null => {
+    const intervals: Array<{ start: number; end: number }> = [];
+
+    for (const block of blocks) {
+      if (!block.horaInicio || !block.horaFin) {
+        return 'Todos los bloques deben tener hora de inicio y fin';
+      }
+      if (toMinutes(block.horaFin) === toMinutes(block.horaInicio)) {
+        return 'La hora de fin no puede ser igual a la de inicio';
+      }
+      intervals.push(
+        blockInterval(
+          block.fecha ?? fecha,
+          block.horaInicio,
+          block.horaFin,
+        ),
+      );
+    }
+
+    for (let i = 0; i < intervals.length; i += 1) {
+      for (let j = i + 1; j < intervals.length; j += 1) {
+        if (
+          intervalsOverlap(
+            intervals[i].start,
+            intervals[i].end,
+            intervals[j].start,
+            intervals[j].end,
+          )
+        ) {
+          return 'El horario se solapa con otro bloque del día';
+        }
+      }
+    }
+
+    return null;
   };
 
   const save = async () => {
     setError(null);
 
-    for (const block of blocks) {
-      if (!block.horaInicio || !block.horaFin) {
-        setError('Todos los bloques deben tener hora de inicio y fin');
-        return;
-      }
-      if (toMinutes(block.horaFin) <= toMinutes(block.horaInicio)) {
-        setError('La hora de fin debe ser mayor a la de inicio');
-        return;
-      }
+    const validationError = validate();
+    if (validationError) {
+      setError(validationError);
+      return;
     }
 
     setSaving(true);
     try {
-      await Promise.all(removedIds.map((rid) => registrosApi.remove(rid)));
+      await registrosApi.saveDay({
+        personaId,
+        fecha,
+        bloques: blocks.map((block) => ({
+          id: block.id,
+          fecha: block.fecha,
+          horaInicio: block.horaInicio,
+          horaFin: block.horaFin,
+          observaciones: block.observaciones.trim() || undefined,
+        })),
+      });
 
-      await Promise.all(
-        blocks.map((block) => {
-          const payload = {
-            horaInicio: block.horaInicio,
-            horaFin: block.horaFin,
-            observaciones: block.observaciones || undefined,
-          };
-          if (block.id) {
-            return registrosApi.update(block.id, payload);
-          }
-          return registrosApi.create({ personaId, fecha, ...payload });
-        }),
-      );
-
-      onChanged();
+      await onChanged();
       context.closeModal(id);
     } catch (err) {
       setError(getErrorMessage(err));
@@ -172,12 +193,23 @@ export function RegistroModal({
             background: '#f7fcf8',
           }}
         >
+          {block.fecha && block.fecha !== fecha && (
+            <Text size="xs" c="dimmed" mb={6}>
+              Continúa desde el {block.fecha}
+            </Text>
+          )}
           <Group align="flex-end" wrap="nowrap">
             <TimeInput
               label="Inicio"
               value={block.horaInicio}
               onChange={(e) =>
-                updateBlock(index, 'horaInicio', e.currentTarget.value)
+                updateBlock(
+                  index,
+                  'horaInicio',
+                  e?.currentTarget?.value ??
+                    (e?.target as HTMLInputElement | null)?.value ??
+                    '',
+                )
               }
               style={{ flex: 1 }}
             />
@@ -185,7 +217,13 @@ export function RegistroModal({
               label="Fin"
               value={block.horaFin}
               onChange={(e) =>
-                updateBlock(index, 'horaFin', e.currentTarget.value)
+                updateBlock(
+                  index,
+                  'horaFin',
+                  e?.currentTarget?.value ??
+                    (e?.target as HTMLInputElement | null)?.value ??
+                    '',
+                )
               }
               style={{ flex: 1 }}
             />

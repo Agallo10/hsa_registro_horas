@@ -1,14 +1,17 @@
-import { api } from './client';
+import { api, tokenStore } from './client';
 import type {
   DetalleFila,
+  Festivo,
   LoginResponse,
   Persona,
+  ReglaClasificacion,
   Registro,
   ResumenFila,
 } from '../types';
 
 export interface AuthApi {
   login(correo: string, password: string): Promise<LoginResponse>;
+  logout(): Promise<void>;
   changePassword(currentPassword: string, newPassword: string): Promise<void>;
 }
 
@@ -19,6 +22,12 @@ export const authApi: AuthApi = {
       password,
     });
     return data;
+  },
+  async logout() {
+    const token = tokenStore.getAccess();
+    await api.post('/auth/logout', undefined, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
   },
   async changePassword(currentPassword, newPassword) {
     await api.post('/auth/change-password', { currentPassword, newPassword });
@@ -57,6 +66,14 @@ export interface RegistroInput {
   observaciones?: string;
 }
 
+export interface DayBlockInput {
+  id?: string;
+  fecha?: string;
+  horaInicio: string;
+  horaFin: string;
+  observaciones?: string;
+}
+
 export const registrosApi = {
   async list(params: {
     personaId?: string;
@@ -70,6 +87,14 @@ export const registrosApi = {
     const { data } = await api.post<Registro>('/registros', input);
     return data;
   },
+  async saveDay(input: {
+    personaId: string;
+    fecha: string;
+    bloques: DayBlockInput[];
+  }): Promise<Registro[]> {
+    const { data } = await api.put<Registro[]>('/registros/dia', input);
+    return data;
+  },
   async update(
     id: string,
     input: Partial<Omit<RegistroInput, 'personaId' | 'fecha'>>,
@@ -79,6 +104,60 @@ export const registrosApi = {
   },
   async remove(id: string): Promise<void> {
     await api.delete(`/registros/${id}`);
+  },
+};
+
+export const configuracionApi = {
+  async reglas(): Promise<{
+    actual: ReglaClasificacion;
+    versiones: ReglaClasificacion[];
+  }> {
+    const { data } = await api.get<{
+      actual: ReglaClasificacion;
+      versiones: ReglaClasificacion[];
+    }>('/configuracion/reglas');
+    return data;
+  },
+  async saveReglas(
+    input: ReglaClasificacion,
+  ): Promise<ReglaClasificacion> {
+    const { data } = await api.post<ReglaClasificacion>(
+      '/configuracion/reglas',
+      input,
+    );
+    return data;
+  },
+  async festivos(year: number): Promise<Festivo[]> {
+    const { data } = await api.get<Festivo[]>('/configuracion/festivos', {
+      params: { year },
+    });
+    return data;
+  },
+  async addFestivo(input: {
+    fecha: string;
+    nombre: string;
+  }): Promise<Festivo> {
+    const { data } = await api.post<Festivo>(
+      '/configuracion/festivos',
+      input,
+    );
+    return data;
+  },
+  async updateFestivo(
+    id: string,
+    input: { nombre?: string; activo?: boolean },
+  ): Promise<Festivo> {
+    const { data } = await api.patch<Festivo>(
+      `/configuracion/festivos/${id}`,
+      input,
+    );
+    return data;
+  },
+  async removeFestivo(id: string): Promise<Festivo> {
+    const { data } = await api.delete<Festivo>(
+      `/configuracion/festivos/${id}`,
+    );
+    return data;
   },
 };
 

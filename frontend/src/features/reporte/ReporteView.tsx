@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  Alert,
   Badge,
   Box,
   Button,
@@ -11,12 +12,11 @@ import {
   Text,
   Title,
 } from '@mantine/core';
-import ExcelJS from 'exceljs';
-import { reportesApi } from '../../api/endpoints';
-import type { DetalleFila, ResumenFila } from '../../types';
-
-const HOSPITAL = 'HOSPITAL SAN ANDRÉS DE TUMACO';
-const SUBPROCESO = 'SUB-PROCESO DE FACTURACIÓN';
+import { notifications } from '@mantine/notifications';
+import { configuracionApi, reportesApi } from '../../api/endpoints';
+import { getErrorMessage } from '../../api/client';
+import type { ReglaClasificacion, ResumenFila } from '../../types';
+import { exportarReporte } from './exportar';
 
 const MESES = [
   { value: '1', label: 'Enero' },
@@ -42,202 +42,82 @@ function years() {
   return list;
 }
 
-function nombreMes(value: string): string {
-  return MESES.find((m) => m.value === value)?.label.toUpperCase() ?? '';
-}
-
-function descargar(buffer: ArrayBuffer, filename: string) {
-  const blob = new Blob([buffer], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 export function ReporteView() {
   const now = new Date();
   const [year, setYear] = useState(String(now.getFullYear()));
   const [month, setMonth] = useState(String(now.getMonth() + 1));
   const [filas, setFilas] = useState<ResumenFila[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [versiones, setVersiones] = useState<ReglaClasificacion[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const cargar = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const data = await reportesApi.mensual(Number(year), Number(month));
-      setFilas(data);
+      setFilas(await reportesApi.mensual(Number(year), Number(month)));
+    } catch (err) {
+      setError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
   }, [year, month]);
 
   useEffect(() => {
-    cargar().catch(() => undefined);
+    void cargar();
   }, [cargar]);
 
-  const exportarReporte = async () => {
-    const wb = new ExcelJS.Workbook();
-    const ws = wb.addWorksheet('Recargos');
+  useEffect(() => {
+    configuracionApi
+      .reglas()
+      .then((data) => setVersiones(data.versiones))
+      .catch(() => undefined);
+  }, []);
 
-    ws.mergeCells('A1:J1');
-    ws.mergeCells('A2:J2');
-    ws.mergeCells('A3:J3');
+  const mesInicio = `${year}-${month.padStart(2, '0')}-01`;
+  const reglaMes =
+    versiones.find((version) => version.vigenteDesde <= mesInicio) ?? {
+      vigenteDesde: '',
+      horaInicioDiurno: '07:00',
+      horaFinDiurno: '21:00',
+      horaInicioExtraLaboral: '21:00',
+    };
 
-    ws.getCell('A1').value =
-      `REPORTE DE HORAS EXTRAS - RECARGOS MES DE ${nombreMes(month)} ${year}`;
-    ws.getCell('A2').value = HOSPITAL;
-    ws.getCell('A3').value = SUBPROCESO;
-
-    ws.getCell('A1').font = { bold: true, size: 12 };
-    ws.getCell('A2').font = { bold: true, size: 11 };
-    ws.getCell('A3').font = { bold: true, size: 11 };
-    ws.getCell('A1').alignment = { horizontal: 'center' };
-    ws.getCell('A2').alignment = { horizontal: 'center' };
-    ws.getCell('A3').alignment = { horizontal: 'center' };
-
-    ws.getCell('A4').value = 'NOMBRE Y APELLIDOS';
-    ws.getCell('B4').value = 'CÉDULA';
-    ws.getCell('C4').value = 'ÁREA';
-    ws.getCell('D4').value = 'DÍAS';
-    ws.getCell('E4').value = 'RECARGOS ORDINARIOS';
-    ws.getCell('G4').value = 'RECARGOS FESTIVOS';
-    ws.getCell('I4').value = 'HORAS EXTRAORDINARIAS';
-    ws.getCell('J4').value = 'TOTALES HORAS';
-
-    ws.mergeCells('A4:A5');
-    ws.mergeCells('B4:B5');
-    ws.mergeCells('C4:C5');
-    ws.mergeCells('D4:D5');
-    ws.mergeCells('E4:F4');
-    ws.mergeCells('G4:H4');
-    ws.mergeCells('I4:I5');
-    ws.mergeCells('J4:J5');
-
-    ws.getCell('E5').value = 'DIURNOS';
-    ws.getCell('F5').value = 'NOCTURNOS';
-    ws.getCell('G5').value = 'DIURNOS';
-    ws.getCell('H5').value = 'NOCTURNOS';
-
-    const headerCells = [
-      'A4', 'B4', 'C4', 'D4', 'E4', 'F4', 'G4', 'H4', 'I4', 'J4',
-      'E5', 'F5', 'G5', 'H5',
-    ];
-    for (const cell of headerCells) {
-      ws.getCell(cell).font = { bold: true };
-      ws.getCell(cell).alignment = { horizontal: 'center', vertical: 'middle' };
-      ws.getCell(cell).border = {
-        top: { style: 'thin' },
-        bottom: { style: 'thin' },
-        left: { style: 'thin' },
-        right: { style: 'thin' },
-      };
-    }
-
-    let rowIndex = 6;
-    for (const f of filas) {
-      ws.getCell(`A${rowIndex}`).value = f.nombre;
-      ws.getCell(`B${rowIndex}`).value = f.documento;
-      ws.getCell(`C${rowIndex}`).value = f.area ?? '';
-      ws.getCell(`D${rowIndex}`).value = f.diasRegistrados;
-      ws.getCell(`E${rowIndex}`).value = f.recargoOrdinarioDiurno;
-      ws.getCell(`F${rowIndex}`).value = f.recargoOrdinarioNocturno;
-      ws.getCell(`G${rowIndex}`).value = f.recargoFestivoDiurno;
-      ws.getCell(`H${rowIndex}`).value = f.recargoFestivoNocturno;
-      ws.getCell(`I${rowIndex}`).value = f.horasExtraordinarias;
-      ws.getCell(`J${rowIndex}`).value = f.totalHoras;
-      rowIndex += 1;
-    }
-
-    // Fila de totales
-    ws.getCell(`A${rowIndex}`).value = 'TOTALES';
-    ws.getCell(`E${rowIndex}`).value = filas.reduce((s, f) => s + f.recargoOrdinarioDiurno, 0);
-    ws.getCell(`F${rowIndex}`).value = filas.reduce((s, f) => s + f.recargoOrdinarioNocturno, 0);
-    ws.getCell(`G${rowIndex}`).value = filas.reduce((s, f) => s + f.recargoFestivoDiurno, 0);
-    ws.getCell(`H${rowIndex}`).value = filas.reduce((s, f) => s + f.recargoFestivoNocturno, 0);
-    ws.getCell(`I${rowIndex}`).value = filas.reduce((s, f) => s + f.horasExtraordinarias, 0);
-    ws.getCell(`J${rowIndex}`).value = filas.reduce((s, f) => s + f.totalHoras, 0);
-    for (const col of ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J']) {
-      ws.getCell(`${col}${rowIndex}`).font = { bold: true };
-    }
-    ws.mergeCells(`A${rowIndex}:D${rowIndex}`);
-
-    // Firma
-    const firmaRow = rowIndex + 3;
-    ws.mergeCells(`A${firmaRow}:E${firmaRow}`);
-    ws.mergeCells(`F${firmaRow}:J${firmaRow}`);
-    ws.getCell(`A${firmaRow}`).value = 'COORDINADOR DE FACTURACIÓN';
-    ws.getCell(`F${firmaRow}`).value = 'SUBGERENTE ADMINISTRATIVA';
-    ws.getCell(`A${firmaRow}`).alignment = { horizontal: 'center' };
-    ws.getCell(`F${firmaRow}`).alignment = { horizontal: 'center' };
-    ws.getCell(`A${firmaRow}`).font = { bold: true };
-    ws.getCell(`F${firmaRow}`).font = { bold: true };
-
-    ws.columns = [
-      { width: 28 },
-      { width: 16 },
-      { width: 24 },
-      { width: 8 },
-      { width: 11 },
-      { width: 11 },
-      { width: 11 },
-      { width: 11 },
-      { width: 14 },
-      { width: 13 },
-    ];
-
-    descargar(await wb.xlsx.writeBuffer(), `horas_extras_${year}_${month}.xlsx`);
-  };
-
-  const exportarDetalle = async () => {
-    const detalle = await reportesApi.detalle(Number(year), Number(month));
-    const wb = new ExcelJS.Workbook();
-    const ws = wb.addWorksheet('Detalle');
-    ws.columns = [
-      { header: 'Persona', key: 'nombre', width: 30 },
-      { header: 'Documento', key: 'documento', width: 18 },
-      { header: 'Fecha', key: 'fecha', width: 14 },
-      { header: 'Inicio', key: 'inicio', width: 10 },
-      { header: 'Fin', key: 'fin', width: 10 },
-      { header: 'Ord. Diurno', key: 'rod', width: 12 },
-      { header: 'Ord. Nocturno', key: 'ron', width: 12 },
-      { header: 'Fest. Diurno', key: 'rfd', width: 12 },
-      { header: 'Fest. Nocturno', key: 'rfn', width: 12 },
-      { header: 'Extraordinarias', key: 'extra', width: 14 },
-      { header: 'Observaciones', key: 'obs', width: 30 },
-    ];
-    for (const d of detalle as DetalleFila[]) {
-      ws.addRow({
-        nombre: d.nombre,
-        documento: d.documento,
-        fecha: d.fecha,
-        inicio: d.horaInicio,
-        fin: d.horaFin,
-        rod: d.recargoOrdinarioDiurno,
-        ron: d.recargoOrdinarioNocturno,
-        rfd: d.recargoFestivoDiurno,
-        rfn: d.recargoFestivoNocturno,
-        extra: d.horasExtraordinarias,
-        obs: d.observaciones ?? '',
+  const exportar = async () => {
+    setExporting(true);
+    try {
+      const [detalle, festivos] = await Promise.all([
+        reportesApi.detalle(Number(year), Number(month)),
+        configuracionApi.festivos(Number(year)),
+      ]);
+      await exportarReporte({
+        filas,
+        detalle,
+        festivos,
+        year,
+        month,
       });
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'No se pudo exportar',
+        message: getErrorMessage(err),
+      });
+    } finally {
+      setExporting(false);
     }
-    ws.getRow(1).font = { bold: true };
-    descargar(await wb.xlsx.writeBuffer(), `detalle_${year}_${month}.xlsx`);
   };
 
   const totales = filas.reduce(
     (acc, f) => ({
-      ordD: acc.ordD + f.recargoOrdinarioDiurno,
-      ordN: acc.ordN + f.recargoOrdinarioNocturno,
+      extra: acc.extra + f.horasExtraordinarias,
+      ordNoct: acc.ordNoct + f.recargoOrdinarioNocturno,
       festD: acc.festD + f.recargoFestivoDiurno,
       festN: acc.festN + f.recargoFestivoNocturno,
-      extra: acc.extra + f.horasExtraordinarias,
       total: acc.total + f.totalHoras,
     }),
-    { ordD: 0, ordN: 0, festD: 0, festN: 0, extra: 0, total: 0 },
+    { extra: 0, ordNoct: 0, festD: 0, festN: 0, total: 0 },
   );
 
   return (
@@ -245,7 +125,8 @@ export function ReporteView() {
       <div>
         <Title order={2}>Reporte mensual</Title>
         <Text c="dimmed" size="sm">
-          Horas extras y recargos por persona, clasificados automáticamente.
+          Recargos nocturnos de lunes a sábado y recargos festivos de domingo o
+          festivo.
         </Text>
       </div>
 
@@ -266,15 +147,27 @@ export function ReporteView() {
             w={160}
           />
           <Group ml="auto">
-            <Button onClick={exportarReporte} disabled={loading}>
-              Exportar reporte
-            </Button>
-            <Button variant="default" onClick={exportarDetalle} disabled={loading}>
-              Exportar detalle
+            <Button
+              onClick={() => void exportar()}
+              disabled={loading || exporting}
+              loading={exporting}
+            >
+              Exportar Excel
             </Button>
           </Group>
         </Group>
       </Paper>
+
+      {error && (
+        <Alert color="red" title="No se pudo cargar el reporte">
+          <Group justify="space-between">
+            <Text size="sm">{error}</Text>
+            <Button size="xs" variant="light" onClick={() => void cargar()}>
+              Reintentar
+            </Button>
+          </Group>
+        </Alert>
+      )}
 
       <Paper withBorder p={0} radius="lg" style={{ overflow: 'hidden' }}>
         <Box p="md" pb={0}>
@@ -282,7 +175,8 @@ export function ReporteView() {
             <Group gap={6}>
               <Box w={12} h={12} style={{ background: '#038C25', borderRadius: 3 }} />
               <Text size="xs" c="dimmed">
-                Recargos ordinarios · sábado
+                Recargos ordinarios nocturnos · L-S {reglaMes.horaFinDiurno}–
+                {reglaMes.horaInicioDiurno}
               </Text>
             </Group>
             <Group gap={6}>
@@ -302,52 +196,25 @@ export function ReporteView() {
                 }}
               />
               <Text size="xs" c="dimmed">
-                Horas extra · L-V después de las 16:00
+                Horas extra: pendiente de regla
               </Text>
             </Group>
           </Group>
         </Box>
 
-        <Table.ScrollContainer minWidth={1000}>
+        <Table.ScrollContainer minWidth={1050}>
           <Table className="hsa-table-report" highlightOnHover withTableBorder>
             <Table.Thead>
               <Table.Tr>
-                <Table.Th rowSpan={2}>Persona</Table.Th>
-                <Table.Th rowSpan={2}>Documento</Table.Th>
-                <Table.Th rowSpan={2}>Área</Table.Th>
-                <Table.Th rowSpan={2} ta="center">
-                  Días
-                </Table.Th>
-                <Table.Th colSpan={2} ta="center" className="group-ord">
-                  Recargos ordinarios
-                </Table.Th>
-                <Table.Th
-                  colSpan={2}
-                  ta="center"
-                  className="group-fest group-sep"
-                >
-                  Recargos festivos
-                </Table.Th>
-                <Table.Th rowSpan={2} ta="center" className="group-sep">
-                  Horas extra
-                </Table.Th>
-                <Table.Th rowSpan={2} ta="right">
-                  Total (h)
-                </Table.Th>
-              </Table.Tr>
-              <Table.Tr>
-                <Table.Th ta="center" className="group-ord">
-                  Diurno
-                </Table.Th>
-                <Table.Th ta="center" className="group-ord">
-                  Nocturno
-                </Table.Th>
-                <Table.Th ta="center" className="group-fest group-sep">
-                  Diurno
-                </Table.Th>
-                <Table.Th ta="center" className="group-fest">
-                  Nocturno
-                </Table.Th>
+                <Table.Th>Persona</Table.Th>
+                <Table.Th>Documento</Table.Th>
+                <Table.Th>Área</Table.Th>
+                <Table.Th ta="center">Días</Table.Th>
+                <Table.Th ta="center">Horas extra</Table.Th>
+                <Table.Th ta="center">Recargos ord. nocturnos</Table.Th>
+                <Table.Th ta="center">Recargos fest. diurnos</Table.Th>
+                <Table.Th ta="center">Recargos fest. nocturnos</Table.Th>
+                <Table.Th ta="right">Total (h)</Table.Th>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -356,32 +223,27 @@ export function ReporteView() {
                   <Table.Td fw={600}>{f.nombre}</Table.Td>
                   <Table.Td>{f.documento}</Table.Td>
                   <Table.Td>{f.area ?? '—'}</Table.Td>
-                  <Table.Td ta="center">{f.diasRegistrados}</Table.Td>
-                  <Table.Td ta="center" className="col-ord">
-                    {f.recargoOrdinarioDiurno}
-                  </Table.Td>
-                  <Table.Td ta="center" className="col-ord">
+                  <Table.Td ta="center">{f.dias.join(', ')}</Table.Td>
+                  <Table.Td ta="center">{f.horasExtraordinarias}</Table.Td>
+                  <Table.Td ta="center">
                     {f.recargoOrdinarioNocturno}
                   </Table.Td>
-                  <Table.Td ta="center" className="col-fest group-sep">
+                  <Table.Td ta="center" className="col-fest">
                     {f.recargoFestivoDiurno}
                   </Table.Td>
                   <Table.Td ta="center" className="col-fest">
                     {f.recargoFestivoNocturno}
-                  </Table.Td>
-                  <Table.Td ta="center" className="group-sep">
-                    {f.horasExtraordinarias}
                   </Table.Td>
                   <Table.Td ta="right" fw={700} c="hsaGreen.7">
                     {f.totalHoras}
                   </Table.Td>
                 </Table.Tr>
               ))}
-              {filas.length === 0 && (
+              {filas.length === 0 && !loading && !error && (
                 <Table.Tr>
-                  <Table.Td colSpan={10}>
+                  <Table.Td colSpan={9}>
                     <Text c="dimmed" ta="center" py="md">
-                      Sin personas registradas.
+                      Sin recargos en el mes.
                     </Text>
                   </Table.Td>
                 </Table.Tr>
@@ -394,19 +256,16 @@ export function ReporteView() {
                     Totales
                   </Table.Td>
                   <Table.Td ta="center" fw={700}>
-                    {totales.ordD}
+                    {totales.extra}
                   </Table.Td>
                   <Table.Td ta="center" fw={700}>
-                    {totales.ordN}
+                    {totales.ordNoct}
                   </Table.Td>
                   <Table.Td ta="center" fw={700}>
                     {totales.festD}
                   </Table.Td>
                   <Table.Td ta="center" fw={700}>
                     {totales.festN}
-                  </Table.Td>
-                  <Table.Td ta="center" fw={700}>
-                    {totales.extra}
                   </Table.Td>
                   <Table.Td ta="right" fw={700}>
                     {totales.total}

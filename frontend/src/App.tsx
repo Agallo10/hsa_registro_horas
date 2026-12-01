@@ -5,6 +5,7 @@ import { ProtectedRoute } from './auth/ProtectedRoute';
 import { PersonasView } from './features/personas/PersonasView';
 import { CalendarioView } from './features/calendario/CalendarioView';
 import { ReporteView } from './features/reporte/ReporteView';
+import { ConfiguracionView } from './features/configuracion/ConfiguracionView';
 
 export default function App() {
   return (
@@ -15,6 +16,7 @@ export default function App() {
           <Route path="/" element={<PersonasView />} />
           <Route path="/persona/:id" element={<CalendarioView />} />
           <Route path="/reporte" element={<ReporteView />} />
+          <Route path="/configuracion" element={<ConfiguracionView />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

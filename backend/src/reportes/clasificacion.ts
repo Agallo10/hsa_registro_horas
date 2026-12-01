@@ -14,10 +14,15 @@ export const CLASIFICACION_VACIA: Clasificacion = {
   horasExtraordinarias: 0,
 };
 
-const DIURNO_INICIO = 6 * 60; // 06:00
-const DIURNO_FIN = 21 * 60; // 21:00
-const EXTRA_INICIO = 16 * 60; // 16:00
-const FIN_DIA = 24 * 60; // 24:00
+export interface ReglasClasificacion {
+  diurnoInicio: number;
+  diurnoFin: number;
+}
+
+export const REGLAS_POR_DEFECTO: ReglasClasificacion = {
+  diurnoInicio: 7 * 60,
+  diurnoFin: 21 * 60,
+};
 
 export const timeToMinutes = (time: string): number => {
   const [h, m] = time.split(':').map(Number);
@@ -40,15 +45,17 @@ export function dayOfWeek(fecha: string): number {
 
 /**
  * Clasifica un bloque de horas (dentro de un mismo día) en las categorías del reporte.
- * - domingo/festivo  -> recargo festivo (diurno 06-21 / nocturno 21-06)
- * - sábado           -> recargo ordinario (diurno/nocturno)
- * - lunes a viernes  -> solo las horas después de las 16:00 son extraordinarias
+ * - domingo/festivo -> recargo festivo (diurno/nocturno), todo el día.
+ * - lunes a sábado -> solo el tramo nocturno (complemento de la jornada diurna)
+ *   genera recargo ordinario nocturno; el resto es jornada ordinaria.
+ * Las horas extra quedan sin regla por ahora y siempre valen 0.
  */
 export function clasificarBloque(
   fecha: string,
   horaInicio: string,
   horaFin: string,
   festivos: Set<string>,
+  reglas: ReglasClasificacion = REGLAS_POR_DEFECTO,
 ): Clasificacion {
   const resultado: Clasificacion = { ...CLASIFICACION_VACIA };
 
@@ -60,21 +67,15 @@ export function clasificarBloque(
 
   const dow = dayOfWeek(fecha);
   const esFestivo = dow === 0 || festivos.has(fecha);
-  const esSabado = dow === 6;
 
-  const diurno = overlap(inicio, fin, DIURNO_INICIO, DIURNO_FIN);
+  const diurno = overlap(inicio, fin, reglas.diurnoInicio, reglas.diurnoFin);
   const nocturno = fin - inicio - diurno;
 
   if (esFestivo) {
     resultado.recargoFestivoDiurno = redondear(diurno);
     resultado.recargoFestivoNocturno = redondear(nocturno);
-  } else if (esSabado) {
-    resultado.recargoOrdinarioDiurno = redondear(diurno);
-    resultado.recargoOrdinarioNocturno = redondear(nocturno);
   } else {
-    resultado.horasExtraordinarias = redondear(
-      overlap(inicio, fin, EXTRA_INICIO, FIN_DIA),
-    );
+    resultado.recargoOrdinarioNocturno = redondear(nocturno);
   }
 
   return resultado;

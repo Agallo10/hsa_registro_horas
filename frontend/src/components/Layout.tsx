@@ -8,8 +8,10 @@ import {
   Stack,
   Text,
 } from '@mantine/core';
+import { useDisclosure } from '@mantine/hooks';
 import { NavLink as RouterNavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { ChangePasswordModal } from '../auth/ChangePasswordModal';
 import { palette } from '../theme/theme';
 
 function BrandMark({ size = 38 }: { size?: number }) {
@@ -38,6 +40,7 @@ function BrandMark({ size = 38 }: { size?: number }) {
 export function Layout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const [passwordOpen, passwordModal] = useDisclosure(false);
 
   const handleLogout = () => {
     logout();
@@ -68,6 +71,15 @@ export function Layout() {
             <Text size="sm" c="white" visibleFrom="sm">
               {user?.nombre}
             </Text>
+            <Button
+              size="xs"
+              variant="subtle"
+              color="gray.0"
+              onClick={passwordModal.open}
+              visibleFrom="sm"
+            >
+              Contraseña
+            </Button>
             <Button
               size="xs"
               variant="white"
@@ -107,6 +119,18 @@ export function Layout() {
                 label: { fontWeight: 500 },
               }}
             />
+            {user?.rol === 'administrador' && (
+              <NavLink
+                component={RouterNavLink}
+                to="/configuracion"
+                label="Configuración"
+                variant="light"
+                styles={{
+                  root: { borderRadius: 8 },
+                  label: { fontWeight: 500 },
+                }}
+              />
+            )}
           </Stack>
         </ScrollArea>
         <Box mt="auto" pt="md">
@@ -119,6 +143,11 @@ export function Layout() {
       <AppShell.Main>
         <Outlet />
       </AppShell.Main>
+
+      <ChangePasswordModal
+        opened={passwordOpen}
+        onClose={passwordModal.close}
+      />
     </AppShell>
   );
 }

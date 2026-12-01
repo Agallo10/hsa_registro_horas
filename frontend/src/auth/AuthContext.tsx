@@ -7,10 +7,8 @@ import {
   type ReactNode,
 } from 'react';
 import { authApi } from '../api/endpoints';
-import { tokenStore } from '../api/client';
+import { tokenStore, USER_STORAGE_KEY } from '../api/client';
 import type { Usuario } from '../types';
-
-const USER_KEY = 'hsa_user';
 
 interface AuthContextValue {
   user: Usuario | null;
@@ -22,7 +20,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 function readUser(): Usuario | null {
-  const raw = localStorage.getItem(USER_KEY);
+  const raw = localStorage.getItem(USER_STORAGE_KEY);
   if (!raw) return null;
   try {
     return JSON.parse(raw) as Usuario;
@@ -37,13 +35,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (correo: string, password: string) => {
     const res = await authApi.login(correo, password);
     tokenStore.set(res.accessToken, res.refreshToken);
-    localStorage.setItem(USER_KEY, JSON.stringify(res.user));
+    localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(res.user));
     setUser(res.user);
   }, []);
 
   const logout = useCallback(() => {
+    void authApi.logout().catch(() => undefined);
     tokenStore.clear();
-    localStorage.removeItem(USER_KEY);
     setUser(null);
   }, []);
 

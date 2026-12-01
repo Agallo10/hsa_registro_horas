@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
+  Alert,
   Badge,
   Box,
   Button,
@@ -16,6 +17,8 @@ import { Calendar } from '@mantine/dates';
 import { openContextModal } from '@mantine/modals';
 import dayjs from 'dayjs';
 import { personasApi, registrosApi } from '../../api/endpoints';
+import { getErrorMessage } from '../../api/client';
+import { blockDates, hoursForDate } from '../registro/time';
 import type { Persona, Registro } from '../../types';
 
 export function CalendarioView() {
@@ -24,12 +27,19 @@ export function CalendarioView() {
   const [persona, setPersona] = useState<Persona | null>(null);
   const [month, setMonth] = useState(() => dayjs().format('YYYY-MM'));
   const [registros, setRegistros] = useState<Registro[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     personasApi
       .findById(personaId)
-      .then(setPersona)
-      .catch(() => setPersona(null));
+      .then((data) => {
+        setPersona(data);
+        setLoadError(null);
+      })
+      .catch((error) => {
+        setPersona(null);
+        setLoadError(getErrorMessage(error));
+      });
   }, [personaId]);
 
   const range = useMemo(() => {
@@ -42,16 +52,21 @@ export function CalendarioView() {
   }, [month]);
 
   const refresh = async () => {
-    const data = await registrosApi.list({
-      personaId,
-      fechaDesde: range.desde,
-      fechaHasta: range.hasta,
-    });
-    setRegistros(data);
+    try {
+      const data = await registrosApi.list({
+        personaId,
+        fechaDesde: range.desde,
+        fechaHasta: range.hasta,
+      });
+      setRegistros(data);
+      setLoadError(null);
+    } catch (error) {
+      setLoadError(getErrorMessage(error));
+    }
   };
 
   useEffect(() => {
-    refresh().catch(() => undefined);
+    void refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [personaId, range.desde, range.hasta]);
 
@@ -59,8 +74,12 @@ export function CalendarioView() {
     const byFecha: Record<string, Registro[]> = {};
     const totals: Record<string, number> = {};
     for (const r of registros) {
-      (byFecha[r.fecha] ??= []).push(r);
-      totals[r.fecha] = (totals[r.fecha] ?? 0) + r.horasTotales;
+      for (const dia of blockDates(r.fecha, r.horaInicio, r.horaFin)) {
+        (byFecha[dia] ??= []).push(r);
+        totals[dia] =
+          (totals[dia] ?? 0) +
+          hoursForDate(r.fecha, r.horaInicio, r.horaFin, dia);
+      }
     }
     return { byFecha, totals };
   }, [registros]);
@@ -112,6 +131,17 @@ export function CalendarioView() {
           </Text>
         </div>
       </Group>
+
+      {loadError && (
+        <Alert color="red" title="No se pudieron cargar los registros">
+          <Group justify="space-between">
+            <Text size="sm">{loadError}</Text>
+            <Button size="xs" variant="light" onClick={() => void refresh()}>
+              Reintentar
+            </Button>
+          </Group>
+        </Alert>
+      )}
 
       <Grid gutter="lg">
         <Grid.Col span={{ base: 12, md: 7 }}>

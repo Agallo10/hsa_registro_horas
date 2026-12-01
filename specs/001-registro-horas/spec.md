@@ -72,7 +72,9 @@ Puede exportar a Excel un resumen (una fila por persona) o un detalle día por d
 
 ### Edge Cases
 
-- Bloque que cruza la medianoche: NO permitido.
+- Bloque que cruza la medianoche: permitido. Se marca en los dos días que ocupa,
+  suma las horas completas (ej. 19:00–07:00 = 12 h) y se divide por día calendario
+  para el reporte.
 - Solapamiento exacto (fin == inicio de otro bloque): permitido.
 - La regla de 4 personas/día cuenta personas **distintas** con horas ese día (independiente de bloques).
 - Persona desactivada: sus horas históricas se conservan y aparecen en el reporte.
@@ -91,10 +93,16 @@ Puede exportar a Excel un resumen (una fila por persona) o un detalle día por d
 - **FR-007**: Reporte mensual (resumen por persona + detalle diario).
 - **FR-008**: Exportación a Excel (resumen y detalle).
 - **FR-009**: Clasificación automática de horas para el reporte: domingo/festivo de
-  Colombia → recargo festivo (diurno/nocturno); sábado → recargo ordinario
-  (diurno/nocturno); lunes-viernes después de las 16:00 → horas extraordinarias; el resto
-  (jornada ordinaria) se excluye.
-- **FR-010**: Nocturno definido de 21:00 a 06:00; diurno de 06:00 a 21:00.
+  Colombia → recargo festivo (diurno/nocturno) todo el día; lunes a sábado → solo el
+  tramo nocturno genera recargo ordinario nocturno; el resto de la jornada ordinaria se
+  excluye. Las horas extra quedan pendientes de regla y por ahora valen 0.
+- **FR-010**: Por defecto, diurno de 07:00 a 21:00 y nocturno de 21:00 a 07:00;
+  la franja es configurable con vigencia por fecha.
+- **FR-011**: Los bloques pueden cruzar la medianoche (`hora_fin < hora_inicio`);
+  se contabilizan en ambos días y el reporte los divide por día calendario.
+- **FR-012**: El administrador puede configurar la jornada diurna (y por ende la
+  franja nocturna) con vigencia por fecha y gestionar los festivos por año, sin
+  afectar los reportes históricos. Las horas extra quedan pendientes de regla.
 
 ### Key Entities
 
@@ -113,5 +121,5 @@ Puede exportar a Excel un resumen (una fila por persona) o un detalle día por d
 
 - Solo el rol `administrador` (supervisor) inicia sesión; puede ampliarse en el futuro.
 - El login usa `correo` como identificador del usuario.
-- `horas_totales` en horas decimales; sin cruce de medianoche.
+- `horas_totales` en horas decimales; se permite cruce de medianoche.
 - Despliegue objetivo: Docker + Docker Compose (nginx + Node + PostgreSQL).

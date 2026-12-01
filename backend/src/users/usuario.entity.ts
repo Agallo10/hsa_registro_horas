@@ -23,6 +23,14 @@ export class Usuario {
   @Column({ name: 'password_hash', type: 'varchar', length: 255 })
   passwordHash: string;
 
+  @Column({
+    name: 'refresh_token_hash',
+    type: 'varchar',
+    length: 64,
+    nullable: true,
+  })
+  refreshTokenHash: string | null;
+
   @Column({ name: 'rol', type: 'enum', enum: Role, default: Role.Administrador })
   rol: Role;
 

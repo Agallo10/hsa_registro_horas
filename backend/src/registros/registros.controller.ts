@@ -7,12 +7,14 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { RegistrosService, toRegistroDto } from './registros.service.js';
 import {
   CreateRegistroDto,
   QueryRegistroDto,
+  SaveDayDto,
   UpdateRegistroDto,
 } from './dto/registro.dto.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
@@ -42,6 +44,12 @@ export class RegistrosController {
   async create(@Body() dto: CreateRegistroDto) {
     const registro = await this.registrosService.create(dto);
     return toRegistroDto(registro);
+  }
+
+  @Put('dia')
+  async saveDay(@Body() dto: SaveDayDto) {
+    const registros = await this.registrosService.saveDay(dto);
+    return registros.map(toRegistroDto);
   }
 
   @Patch(':id')

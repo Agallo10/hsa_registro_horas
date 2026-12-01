@@ -1,6 +1,7 @@
 import {
   IsBoolean,
   IsEmail,
+  IsNotEmpty,
   IsOptional,
   IsString,
   MaxLength,
@@ -8,42 +9,46 @@ import {
 
 export class CreatePersonaDto {
   @IsString()
+  @IsNotEmpty()
   @MaxLength(120)
   nombre: string;
 
   @IsString()
+  @IsNotEmpty()
   @MaxLength(30)
   documento: string;
 
   @IsOptional()
   @IsEmail()
-  correo?: string;
+  correo?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(120)
-  area?: string;
+  area?: string | null;
 }
 
 export class UpdatePersonaDto {
   @IsOptional()
   @IsString()
+  @IsNotEmpty()
   @MaxLength(120)
   nombre?: string;
 
   @IsOptional()
   @IsString()
+  @IsNotEmpty()
   @MaxLength(30)
   documento?: string;
 
   @IsOptional()
   @IsEmail()
-  correo?: string;
+  correo?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(120)
-  area?: string;
+  area?: string | null;
 
   @IsOptional()
   @IsBoolean()
