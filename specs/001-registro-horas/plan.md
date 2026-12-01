@@ -17,7 +17,7 @@ personas (facturadores) y genere un reporte mensual exportable. Backend NestJS +
 **Testing**: Vitest (unit) + supertest (e2e)
 **Target Platform**: Docker (desarrollo en macOS/Linux)
 **Project Type**: web (backend API + SPA)
-**Constraints**: sin cruce de medianoche; horas en decimal
+**Constraints**: soporta turnos que cruzan medianoche (clasificación por día calendario); horas en decimal
 **Scale/Scope**: decenas de facturadores; ~2 registros/día/usuario
 
 ## Constitution Check
